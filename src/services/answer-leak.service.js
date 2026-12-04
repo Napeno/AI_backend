@@ -168,7 +168,31 @@ const studentText = (history = []) => history
   .map(message => (message.parts || []).map(part => part.text || '').join('\n'))
   .join('\n');
 
+// Feedback on a wrong answer must not state the correction, e.g. "Hệ số đúng
+// trước HCl phải là 2" or "Cần đặt 2 trước HCl".
+const STATED_CORRECTION = [
+  /(?:hệ\s*số|đáp\s*án|kết\s*quả|nghiệm|giá\s*trị|số\s*đúng)[^.?!\n]{0,40}?(?:phải\s*là|là|bằng|=)\s*[−-]?\d/i,
+  /(?:cần|phải|nên)\s*(?:đặt|điền|ghi|thêm|sửa\s*thành)(?:\s*hệ\s*số)?\s*[−-]?\d/i,
+  /(?:correct|right)\s*(?:coefficient|answer|result|value)[^.?!\n]{0,40}?(?:is|=)\s*[−-]?\d/i,
+  /\b(?:should|must)\s*(?:be|put|write)\s*[−-]?\d/i,
+];
+
+// "thêm hệ số 2 vào trước Al2O3" suggests a coefficient; it is only a leak
+// when the student did not already write that coefficient themselves.
+const SUGGESTED_COEFFICIENT = /(?:thêm|đặt|điền|ghi|dùng)\s*(?:hệ\s*số\s*)?(\d+)\s*(?:vào\s*)?(?:trước|cho)\s*([A-Z][A-Za-z0-9₀-₉()]*)/g;
+
+const revealsCorrection = (feedback, question) => {
+  const text = String(feedback || '');
+  if (STATED_CORRECTION.some(pattern => pattern.test(text))) return true;
+  const studentFormula = toPlainFormula(question).replace(/\s+/g, '');
+  const suggestsNewCoefficient = [...text.matchAll(SUGGESTED_COEFFICIENT)]
+    .some(([, coefficient, formula]) => !studentFormula.includes(`${coefficient}${toPlainFormula(formula)}`));
+  if (suggestsNewCoefficient) return true;
+  return findBalancedEquations(text).some(item => !findBalancedEquations(question).some(source => source.key === item.key));
+};
+
 module.exports = {
+  revealsCorrection,
   guardAgainstAnswerLeak,
   studentText,
   wantsDirectAnswer,
