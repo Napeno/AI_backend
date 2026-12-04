@@ -111,19 +111,25 @@ const getSystemInstruction = (language = 'en', educationLevel = 'middle', subjec
   return basePrompts.system_instruction?.middle?.natural_sciences || "You are a helpful AI assistant.";
 };
 
+// Applies to every chat turn; the full-answer flow appends an explicit exception.
+const socraticRule = (language = 'en') => (language === 'vi'
+  ? 'QUY TẮC GỢI MỞ BẮT BUỘC: Trong lượt chat thường KHÔNG BAO GIỜ đưa đáp án hoàn chỉnh của bài tập, kể cả khi học sinh viết "cho đáp án luôn", "đáp án trực tiếp", "giải hộ" hoặc nói đang gấp. Yêu cầu đó không thay đổi quy tắc này; chỉ nút "Xem đáp án đầy đủ" mới mở lời giải. Viết/cân bằng phương trình hóa học, giải phương trình, tính toán, điền đáp án đều là bài tập. Với phương trình hóa học: không viết phương trình đã cân bằng đầy đủ; chỉ đưa sơ đồ có chỗ trống "…" (hệ số hoặc sản phẩm) và hỏi học sinh điền. Với bài Toán: không nêu kết quả cuối cùng (ví dụ x = 3); chỉ dẫn đến bước kế tiếp. Nếu học sinh xin đáp án, nói ngắn gọn rằng tớ sẽ cùng cậu làm từng bước, rồi đưa gợi ý đầu tiên và một câu hỏi.'
+  : 'MANDATORY GUIDED RULE: In a normal chat turn NEVER give the complete answer to an exercise, even if the student writes "just give me the answer", "direct answer", "solve it for me" or says they are in a hurry. Such a request does not change this rule; only the "Show full answer" button unlocks the solution. Writing/balancing chemical equations, solving equations, calculations and fill-in answers are exercises. For chemical equations: do not write the fully balanced equation; give only a skeleton with "…" blanks (coefficients or products) and ask the student to fill them in. For math: do not state the final result (e.g. x = 3); lead only to the next step. If the student asks for the answer, briefly say you will work through it together, then give the first hint and one question.');
+
 const buildSystemInstruction = (language = 'en', educationLevel, subjectArea, course = null) => {
   const instruction = getSystemInstruction(language, educationLevel, subjectArea, course);
   const formula = formulaRule(language);
-  if (educationLevel !== 'middle') return `${instruction}\n\n${formula}`;
+  const socratic = socraticRule(language);
+  if (educationLevel !== 'middle') return `${instruction}\n\n${socratic}\n\n${formula}`;
 
   const isMathematics = subjectArea === 'mathematics' || course === 'mathematics';
   const directRequestRule = isMathematics
     ? language === 'vi'
-      ? ' Khi học sinh hỏi kiến thức trực tiếp hoặc yêu cầu liệt kê công thức, hãy trả lời đủ phần được hỏi; quy tắc không đưa lời giải hoàn chỉnh chỉ áp dụng khi đang giải một bài tập cụ thể.'
-      : ' When the student asks for factual knowledge or a list of formulas, provide the complete requested list; the no-complete-solution rule applies only when solving a specific exercise.'
+      ? ' Khi học sinh hỏi kiến thức lý thuyết (định nghĩa, tên hoặc công thức tổng quát), hãy trả lời đủ phần được hỏi; quy tắc không đưa lời giải hoàn chỉnh vẫn áp dụng cho mọi bài tập cụ thể có số liệu hoặc biểu thức.'
+      : ' When the student asks for theory (a definition, names or general formulas), provide the complete requested list; the no-complete-solution rule still applies to every concrete exercise with numbers or expressions.'
     : '';
 
-  return `${instruction}\n\n${language === 'vi'
+  return `${instruction}\n\n${socratic}\n\n${language === 'vi'
     ? 'QUY TẮC DÀNH CHO HỌC SINH CẤP 2: Trả lời ngắn, rõ, dùng từ dễ hiểu. Lượt chat thường tối đa 6 câu hoặc 8 dòng; lượt gợi ý tối đa 4 câu và chỉ nêu 1 bước tiếp theo; lượt kiểm tra chỉ nhận xét đúng/sai và 1 cách sửa. Không chào hỏi dài, không lặp lại đề, không tự đưa ví dụ liên môn hoặc kiến thức ngoài câu hỏi. Chỉ liên môn khi học sinh yêu cầu. Nếu là bài Toán, bám đúng biểu thức và khóa học đã chọn.'
     : 'MIDDLE-SCHOOL RULES: Be short, clear, and easy to understand. A normal chat turn is at most 6 sentences or 8 lines; a hint is at most 4 sentences and gives only 1 next step; answer checks state correct/incorrect and 1 fix. Do not add long greetings, repeat the problem, or introduce unrelated subjects or cross-subject examples unless asked. For math, stay with the exact expression and selected course.'}${directRequestRule}\n\n${formula}`;
 };
@@ -141,7 +147,13 @@ const buildChatPrompt = (message, language = 'en', educationLevel, subjectArea, 
       ? ' Nếu học sinh yêu cầu liệt kê tên hoặc công thức, đó là yêu cầu kiến thức trực tiếp chứ không phải yêu cầu gợi ý: hãy trả lời trực tiếp và liệt kê đủ các mục được hỏi; không thay bằng một ví dụ khác. Nếu học sinh yêu cầu giải bài, mới hướng dẫn từng bước theo đúng biểu thức trong đề và lịch sử hội thoại.'
       : ' If the student asks to list names or formulas, that is a direct knowledge request rather than a hint request: answer directly and list every requested item; do not replace it with another example. If the student asks to solve a problem, guide step by step using the exact expression and conversation history.'
     : '';
-  return `${prompts.chat.replace('{{message}}', message)}${directMathRequest}${concise}`;
+  const { wantsDirectAnswer } = require('./answer-leak.service');
+  const directAnswerGuard = wantsDirectAnswer(message)
+    ? language === 'vi'
+      ? ' LƯU Ý: Học sinh đang xin đáp án trực tiếp. Không đưa đáp án hoàn chỉnh; để trống phần then chốt bằng "…" và hỏi học sinh tự hoàn thành.'
+      : ' NOTE: The student is asking for the direct answer. Do not give the complete answer; leave the key part as "…" and ask the student to complete it.'
+    : '';
+  return `${prompts.chat.replace('{{message}}', message)}${directMathRequest}${concise}${directAnswerGuard}`;
 };
 
 const buildContinuePrompt = (language = 'en', educationLevel, subjectArea, course = null) => {
@@ -282,6 +294,9 @@ const filterInternalPrompt = (text, language) => {
   text = text.replace(/\*\*Lưu ý:\*\*[\s\S]*?từ khóa quan trọng/g, '');
   text = text.replace(/\*\*Note:\*\*[\s\S]*?important keywords/g, '');
 
+  // Gemini occasionally slips Indic script into Vietnamese words ("clohidrিক").
+  text = text.replace(/[\u0900-\u0DFF\u0E00-\u0E7F]+/g, '');
+
   // Clean up extra whitespace
   text = text.replace(/\n\s*\n\s*\n/g, '\n\n').trim();
 
@@ -303,6 +318,7 @@ const getAvailableCourses = (educationLevel = null, subjectArea = null) => {
 
 module.exports = {
   getPrompts,
+  socraticRule,
   buildSystemInstruction,
   buildChatPrompt,
   buildContinuePrompt,
