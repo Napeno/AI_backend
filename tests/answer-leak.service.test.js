@@ -41,3 +41,50 @@ test('chat prompts carry the Socratic rule for every level', () => {
 test('strips stray Indic characters from Vietnamese replies', () => {
   assert.equal(filterInternalPrompt('axit clohidrিক (HCl)', 'vi'), 'axit clohidr (HCl)');
 });
+
+const geminiPath = require.resolve('../src/services/gemini.service');
+const mockGemini = (reply) => {
+  const calls = [];
+  require.cache[geminiPath] = {
+    id: geminiPath, filename: geminiPath, loaded: true,
+    exports: {
+      startChat: history => ({ sendMessage: async parts => { calls.push({ history, parts }); return { text: () => reply }; } }),
+      makeRequestWithRetry: fn => fn(),
+      extractResponseText: result => result.text(),
+    },
+  };
+  return calls;
+};
+
+test('guard leaves a guided hint alone without calling Gemini', async () => {
+  const { guardAgainstAnswerLeak } = require('../src/services/answer-leak.service');
+  const calls = mockGemini('unused');
+  const hint = 'Zn + …HCl → ZnCl₂ + H₂↑. Cậu điền hệ số nhé?';
+  assert.equal(await guardAgainstAnswerLeak({ response: hint, question }), hint);
+  assert.equal(calls.length, 0);
+});
+
+test('guard asks for a rewrite with the leaked turn in history', async () => {
+  const { guardAgainstAnswerLeak } = require('../src/services/answer-leak.service');
+  const calls = mockGemini('Sơ đồ: Zn + …HCl → ZnCl₂ + H₂↑. Hệ số trước HCl là mấy?');
+  const leaked = 'Đáp án: Zn + 2HCl → ZnCl₂ + H₂↑';
+  const result = await guardAgainstAnswerLeak({ response: leaked, question, prompt: 'P', systemInstruction: 'S' });
+  assert.equal(result, 'Sơ đồ: Zn + …HCl → ZnCl₂ + H₂↑. Hệ số trước HCl là mấy?');
+  assert.equal(calls[0].history.at(-1).parts[0].text, leaked);
+});
+
+test('guard masks when the rewrite still leaks', async () => {
+  const { guardAgainstAnswerLeak } = require('../src/services/answer-leak.service');
+  mockGemini('Vẫn là Zn + 2HCl → ZnCl₂ + H₂↑');
+  const result = await guardAgainstAnswerLeak({ response: 'Zn + 2HCl → ZnCl₂ + H₂↑', question });
+  assert.equal(result, 'Vẫn là Zn + …HCl → ZnCl₂ + H₂↑');
+});
+
+test('studentText joins only student turns', () => {
+  const { studentText } = require('../src/services/answer-leak.service');
+  assert.equal(studentText([
+    { role: 'user', parts: [{ text: 'Zn + HCl' }] },
+    { role: 'model', parts: [{ text: 'gợi ý' }] },
+    { role: 'user', parts: [{ text: 'tớ chưa hiểu' }] },
+  ]), 'Zn + HCl\ntớ chưa hiểu');
+});

@@ -1,6 +1,6 @@
 const { startChat, makeRequestWithRetry, extractResponseText } = require('./gemini.service');
 const { buildChatPrompt, buildSystemInstruction, filterInternalPrompt } = require('./prompt.service');
-const { buildLeakRepairPrompt, detectAnswerLeak, maskAnswerLeak } = require('./answer-leak.service');
+const { guardAgainstAnswerLeak } = require('./answer-leak.service');
 
 const sendMessage = async (history, message, language = 'en', educationLevel, subjectArea, course = null, image = null) => {
   try {
@@ -83,24 +83,15 @@ const sendMessage = async (history, message, language = 'en', educationLevel, su
 
     // Normal chat must stay Socratic: if Gemini gave the full answer anyway,
     // ask it once to rewrite, then hide the leaked part as a last resort.
-    const leak = detectAnswerLeak(filteredResponse, message);
-    if (leak.leaked) {
-      console.warn('Chat reply leaked the complete answer, asking for a guided rewrite:', leak.equations.map(item => item.text).concat(leak.mathResults));
-      try {
-        // startChat rebuilds the session from history on every call, so the
-        // leaked turn has to be passed in explicitly.
-        const repairChat = startChat([
-          ...geminiHistory,
-          { role: 'user', parts: [{ text: userPrompt }] },
-          { role: 'model', parts: [{ text: filteredResponse }] },
-        ], systemInstruction);
-        const repaired = await makeRequestWithRetry(() => repairChat.sendMessage([{ text: buildLeakRepairPrompt(language, leak) }]));
-        filteredResponse = filterInternalPrompt(extractResponseText(repaired), language);
-      } catch (repairError) {
-        console.error('Guided rewrite failed:', repairError.message);
-      }
-      if (detectAnswerLeak(filteredResponse, message).leaked) filteredResponse = maskAnswerLeak(filteredResponse, message);
-    }
+    filteredResponse = await guardAgainstAnswerLeak({
+      response: filteredResponse,
+      question: message,
+      geminiHistory,
+      prompt: userPrompt,
+      systemInstruction,
+      language,
+      cleanup: text => filterInternalPrompt(text, language),
+    });
 
     return filteredResponse;
   } catch (error) {

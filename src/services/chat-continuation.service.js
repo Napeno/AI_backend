@@ -1,5 +1,6 @@
 const { startChat, makeRequestWithRetry, extractResponseText } = require('./gemini.service');
 const { buildContinuePrompt, buildCurrentQuestionReminder, buildSystemInstruction, filterInternalPrompt } = require('./prompt.service');
+const { guardAgainstAnswerLeak, studentText } = require('./answer-leak.service');
 
 const getContinuation = async (history, language = 'en', educationLevel, subjectArea, course = null, promptOverride = null) => {
   try {
@@ -36,8 +37,19 @@ const getContinuation = async (history, language = 'en', educationLevel, subject
     const responseText = extractResponseText(result);
     console.log('Continuation text content:', responseText);
 
-    const filteredResponse = filterInternalPrompt(responseText, language);
+    let filteredResponse = filterInternalPrompt(responseText, language);
     console.log('Filtered continuation:', filteredResponse);
+
+    // A hint is still not the full answer; that only comes from the full-answer flow.
+    filteredResponse = await guardAgainstAnswerLeak({
+      response: filteredResponse,
+      question: studentText(history),
+      geminiHistory,
+      prompt,
+      systemInstruction,
+      language,
+      cleanup: text => filterInternalPrompt(text, language),
+    });
 
     return filteredResponse;
   } catch (error) {

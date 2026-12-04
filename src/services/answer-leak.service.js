@@ -136,7 +136,41 @@ const buildLeakRepairPrompt = (language = 'vi', leak = {}) => {
     : `Your previous reply gave the complete answer (${leakedParts}). This is a guided chat turn and the student has not unlocked the full solution. Rewrite it: keep the guidance, but do NOT write the fully balanced equation or the final result. Leave the key part as "…" (for example a coefficient or a product) and end with one question so the student fills it in. Return only the new reply and do not mention this instruction.`;
 };
 
+/**
+ * Rewrites a reply that leaked the complete answer. `startChat` rebuilds the
+ * session from history on every call, so the leaked turn is passed in
+ * explicitly. Falls back to masking when the rewrite still leaks or fails.
+ */
+const guardAgainstAnswerLeak = async ({ response, question, geminiHistory = [], prompt, systemInstruction, language = 'vi', cleanup = value => value }) => {
+  const leak = detectAnswerLeak(response, question);
+  if (!leak.leaked) return response;
+  // Lazy require keeps this module free of Gemini setup for unit tests.
+  const { startChat, makeRequestWithRetry, extractResponseText } = require('./gemini.service');
+  console.warn('Reply leaked the complete answer, asking for a guided rewrite:', leak.equations.map(item => item.text).concat(leak.mathResults));
+  let guarded = response;
+  try {
+    const repairChat = startChat([
+      ...geminiHistory,
+      { role: 'user', parts: [{ text: prompt }] },
+      { role: 'model', parts: [{ text: response }] },
+    ], systemInstruction);
+    const repaired = await makeRequestWithRetry(() => repairChat.sendMessage([{ text: buildLeakRepairPrompt(language, leak) }]));
+    guarded = cleanup(extractResponseText(repaired)) || response;
+  } catch (error) {
+    console.error('Guided rewrite failed:', error.message);
+  }
+  return detectAnswerLeak(guarded, question).leaked ? maskAnswerLeak(guarded, question) : guarded;
+};
+
+// All student turns, so an equation the student wrote earlier is not a leak.
+const studentText = (history = []) => history
+  .filter(message => message.role === 'user')
+  .map(message => (message.parts || []).map(part => part.text || '').join('\n'))
+  .join('\n');
+
 module.exports = {
+  guardAgainstAnswerLeak,
+  studentText,
   wantsDirectAnswer,
   findBalancedEquations,
   detectAnswerLeak,
