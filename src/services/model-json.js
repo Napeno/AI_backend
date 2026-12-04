@@ -1,15 +1,34 @@
+// Only commands starting with b, f, n, r or t collide with JSON escapes (\b,
+// \f, \n, \r, \t). Any other letter is doubled by the fallback below.
 const LATEX_COMMANDS = new Set([
-  'bar', 'begin', 'beta', 'bf', 'bigg', 'binom', 'bullet',
-  'flat', 'forall', 'frac',
-  'nabla', 'ne', 'neg', 'neq', 'newline', 'not', 'notin', 'nu',
-  'rangle', 'rceil', 'rfloor', 'rho', 'right', 'rightarrow', 'rightarrowtail', 'rm',
-  'tan', 'tau', 'text', 'textbf', 'textit', 'textrm', 'theta', 'times', 'to', 'top', 'triangle',
+  'backslash', 'bar', 'because', 'begin', 'beta', 'bf', 'big', 'bigcap', 'bigcup', 'bigg', 'biggl', 'biggr',
+  'bigl', 'bigr', 'binom', 'blacksquare', 'bmod', 'boldsymbol', 'bot', 'boxed', 'bullet',
+  'flat', 'forall', 'frac', 'frown',
+  'nabla', 'natural', 'ne', 'nearrow', 'neg', 'neq', 'newline', 'nexists', 'ngeq', 'ngtr', 'ni', 'nleq', 'nless',
+  'nmid', 'nolimits', 'not', 'notin', 'nparallel', 'nsubseteq', 'nu', 'nwarrow',
+  'rangle', 'rbrace', 'rbrack', 'rceil', 'rfloor', 'rho', 'right', 'rightarrow', 'rightharpoonup',
+  'rightharpoondown', 'rightleftarrows', 'rightleftharpoons', 'rightrightarrows', 'rightarrowtail', 'rm', 'rvert', 'rVert',
+  'tan', 'tanh', 'tau', 'tbinom', 'text', 'textbf', 'textit', 'textnormal', 'textrm', 'textsubscript',
+  'textsuperscript', 'tfrac', 'therefore', 'theta', 'thinspace', 'tilde', 'times', 'to', 'top', 'triangle',
+  'triangleleft', 'triangleright',
   'uparrow', 'updownarrow', 'upsilon',
 ]);
 
 const formulaRule = (language = 'vi') => (language === 'vi'
-  ? 'Khi viết công thức, dùng ký tự Unicode (→, ₂, ², ×) hoặc bọc trong \\( ... \\). Trong JSON, mọi dấu \\ của LaTeX phải viết thành \\\\.'
-  : 'Write formulas with Unicode symbols (→, ₂, ², ×) or wrap them in \\( ... \\). In JSON, write every LaTeX backslash as \\\\.');
+  ? 'Khi viết công thức, ưu tiên ký tự Unicode (→, ⇌, ₂, ², ×, …). Công thức hóa học viết chỉ số dưới bằng Unicode như Cs₂O, H₂O, H₂SO₄; không dùng \\ce, \\dots, \\ldots, \\cdots. Chỗ trống cần điền hệ số viết là "…" hoặc "?". Nếu buộc dùng LaTeX thì bọc trong \\( ... \\), chỉ số nhiều ký tự dùng ngoặc nhọn như x_{12}, và trong JSON mọi dấu \\ của LaTeX phải viết thành \\\\.'
+  : 'Prefer Unicode symbols in formulas (→, ⇌, ₂, ², ×, …). Write chemical formulas with Unicode subscripts such as Cs₂O, H₂O, H₂SO₄; do not use \\ce, \\dots, \\ldots or \\cdots. Write a missing coefficient as "…" or "?". If LaTeX is unavoidable, wrap it in \\( ... \\), brace multi-character scripts like x_{12}, and in JSON write every LaTeX backslash as \\\\.');
+
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+const chemistryToUnicode = value => String(value)
+  .replace(/<=>|<->/g, '⇌')
+  .replace(/-->?|->/g, '→')
+  .replace(/([A-Za-z)\]])(\d+)/g, (_, before, digits) => before + digits.replace(/\d/g, digit => SUBSCRIPT_DIGITS[digit]));
+
+// Models still emit \dots or mhchem \ce{} despite the rule; neither is
+// understood by the client renderer, so turn them into plain Unicode.
+const normalizeFormulaText = value => String(value ?? '')
+  .replace(/\\+ce\{([^{}]*)\}/g, (_, formula) => chemistryToUnicode(formula))
+  .replace(/\\+[lc]?dots\b/g, '…');
 
 // Gemini often emits a single LaTeX backslash. JSON.parse then treats \r, \t,
 // \f, \n and \b as control characters, so \rightarrow becomes a carriage return
@@ -62,4 +81,4 @@ const parseModelJson = (text, invalidMessage = 'Model returned invalid JSON') =>
   return JSON.parse(escapeLatexBackslashes(value.slice(first, last + 1)));
 };
 
-module.exports = { escapeLatexBackslashes, formulaRule, parseModelJson };
+module.exports = { escapeLatexBackslashes, formulaRule, normalizeFormulaText, parseModelJson };

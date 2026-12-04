@@ -1,10 +1,10 @@
 const crypto = require('node:crypto');
 const { startChat, makeRequestWithRetry, extractResponseText } = require('./gemini.service');
-const { formulaRule, parseModelJson } = require('./model-json');
+const { formulaRule, normalizeFormulaText, parseModelJson } = require('./model-json');
 
 const parseJson = text => parseModelJson(text, 'AI tutor returned invalid JSON');
 
-const text = (value, fallback, max = 500) => String(value || fallback).replace(/<[^>]*>/g, '').trim().slice(0, max) || fallback;
+const text = (value, fallback, max = 500) => normalizeFormulaText(String(value || fallback).replace(/<[^>]*>/g, '')).trim().slice(0, max) || fallback;
 const id = value => String(value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
 const isMathCourse = ({ subjectArea = '', course = '' } = {}) => subjectArea === 'mathematics' || ['mathematics', 'physics', 'chemistry'].includes(course);
 const extractBinomialSquare = value => {
