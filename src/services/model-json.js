@@ -26,9 +26,28 @@ const chemistryToUnicode = value => String(value)
 
 // Models still emit \dots or mhchem \ce{} despite the rule; neither is
 // understood by the client renderer, so turn them into plain Unicode.
+// "\( \text{H}_2\text{SO}_4 \)" -> "H₂SO₄". Only segments made of
+// \text/\mathrm wrappers, letters, digit subscripts, + and arrows are
+// converted; real math (fractions, powers, other commands) is left as LaTeX.
+const SIMPLE_CHEMISTRY_SEGMENT = /^(?:\s|\\+(?:text|mathrm)\{|[{}]|[A-Za-z]|\d|_\{?\d+\}?|\+|\\+(?:rightarrow|to|longrightarrow)\b|→|\(|\)|↑|↓|…|\?)*$/;
+const simplifyChemistrySegment = (segment) => {
+  const opens = (segment.match(/\{/g) || []).length;
+  const closes = (segment.match(/\}/g) || []).length;
+  const balanced = opens > closes ? `${segment}${'}'.repeat(opens - closes)}` : segment;
+  if (!/[A-Z]/.test(balanced) || !SIMPLE_CHEMISTRY_SEGMENT.test(segment)) return null;
+  return balanced
+    .replace(/\\+(?:text|mathrm)\{([^{}]*)\}/g, '$1')
+    .replace(/\\+(?:rightarrow|to|longrightarrow)\b/g, '→')
+    .replace(/_\{?(\d+)\}?/g, (_, digits) => digits.replace(/\d/g, digit => SUBSCRIPT_DIGITS[digit]))
+    .replace(/[{}]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 const normalizeFormulaText = value => String(value ?? '')
   .replace(/\\+ce\{([^{}]*)\}/g, (_, formula) => chemistryToUnicode(formula))
-  .replace(/\\+[lc]?dots\b/g, '…');
+  .replace(/\\+[lc]?dots\b/g, '…')
+  .replace(/\\+\(([\s\S]*?)\\+\)/g, (match, segment) => simplifyChemistrySegment(segment) ?? match);
 
 // Gemini often emits a single LaTeX backslash. JSON.parse then treats \r, \t,
 // \f, \n and \b as control characters, so \rightarrow becomes a carriage return
