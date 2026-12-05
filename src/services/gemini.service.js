@@ -170,7 +170,7 @@ const markKeyUnhealthy = (keyNumber, reason, ttlMs = unhealthyTtlMs, now = Date.
   }));
 };
 
-const getChat = (history, systemInstruction, modelName = GEMINI_MODEL) => {
+const getChat = (history, systemInstruction, modelName = GEMINI_MODEL, generationConfig = undefined) => {
   if (API_KEYS.length === 0) {
     throw new Error('No Google API keys configured');
   }
@@ -178,6 +178,7 @@ const getChat = (history, systemInstruction, modelName = GEMINI_MODEL) => {
   const model = new GoogleGenerativeAI(API_KEYS[activeKeyIndex].key).getGenerativeModel({
     model: modelName || GEMINI_MODEL,
     systemInstruction,
+    ...(generationConfig ? { generationConfig } : {}),
   });
 
   return model.startChat({ history });
@@ -315,9 +316,12 @@ const makeRequestWithRetry = async (requestFn, maxRetries = Math.max(API_KEYS.le
   }
 };
 
-const startChat = (history, systemInstruction, modelName = GEMINI_MODEL) => ({
-  sendMessage: (...args) => getChat(history, systemInstruction, modelName).sendMessage(...args),
+const startChat = (history, systemInstruction, modelName = GEMINI_MODEL, generationConfig = undefined) => ({
+  sendMessage: (...args) => getChat(history, systemInstruction, modelName, generationConfig).sendMessage(...args),
 });
+
+// Gemini JSON mode: the response is guaranteed to be syntactically valid JSON.
+const JSON_RESPONSE = { responseMimeType: 'application/json' };
 
 const extractResponseText = (result) => {
   if (result && result.response) {
@@ -386,6 +390,7 @@ module.exports = {
   extractResponseText,
   makeRequestWithRetry,
   startChat,
+  JSON_RESPONSE,
   parseKeyOrder,
   loadOrderedApiKeys,
   resetGeminiKeyState,

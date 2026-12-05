@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
-const { startChat, makeRequestWithRetry, extractResponseText } = require('./gemini.service');
+const { startChat, makeRequestWithRetry, extractResponseText, JSON_RESPONSE } = require('./gemini.service');
 const { formulaRule, normalizeFormulaText, parseModelJson } = require('./model-json');
+const { looksLikeChemistry } = require('./subject-detect.service');
 
 const parseJson = text => parseModelJson(text, 'AI tutor returned invalid JSON');
 
@@ -428,9 +429,39 @@ const includesSourceAnchor = (value, sourceText) => {
   return !source || content.includes(source) || content.includes(source.slice(0, 48));
 };
 
-const isRelatedToSource = (value, sourceText) => {
+// "(cho đáp án trực tiếp)" is a request to the bot, not part of the problem.
+const DIRECT_REQUEST_NOISE = /\(?\s*(?:cho|xin)?\s*(?:đáp\s*á[nm]|dap\s*an|kết\s*quả)\s*(?:trực\s*tiếp|truc\s*tiep|luôn|luon|ngay|đầy\s*đủ)\s*\)?/gi;
+const stripDirectRequest = value => String(value || '').replace(DIRECT_REQUEST_NOISE, ' ').replace(/\s+/g, ' ').trim();
+
+const RELATED_STOPWORDS = new Set(['cho', 'các', 'sau', 'hãy', 'của', 'và', 'là', 'với', 'này', 'những', 'một', 'đây', 'nào', 'em', 'cậu', 'tớ', 'bạn', 'the', 'a', 'an', 'of', 'and', 'to', 'in', 'is']);
+const meaningfulBigrams = (value) => {
+  const words = normalizeForMatch(value).match(/[a-zà-ỹđ0-9]+/gi) || [];
+  const bigrams = new Set();
+  for (let index = 0; index < words.length - 1; index += 1) {
+    if (RELATED_STOPWORDS.has(words[index]) || RELATED_STOPWORDS.has(words[index + 1])) continue;
+    if (/^\d+$/.test(words[index]) && /^\d+$/.test(words[index + 1])) continue;
+    bigrams.add(`${words[index]} ${words[index + 1]}`);
+  }
+  return bigrams;
+};
+const CHEMICAL_FORMULA = /\b(?:[A-Z][a-z]?(?:\d+|[₀-₉]+)?){2,}\b|\b[A-Z][a-z]?(?:\d+|[₀-₉]+)\b/;
+const FILL_BLANK = /\.{3,}|…|_{2,}/;
+const WORD_HINT = /\(\s*[a-z]+\s*\)/i;
+
+const isRelatedToSource = (value, rawSourceText) => {
+  const sourceText = stripDirectRequest(rawSourceText);
   if (!sourceText) return true;
   if (includesSourceAnchor(value, sourceText)) return true;
+  // Chemistry questions must change the substances, so shared words are rare;
+  // a chemistry source and a question with chemical formulas are related.
+  if ((looksLikeChemistry(sourceText) || CHEMICAL_FORMULA.test(sourceText)) && CHEMICAL_FORMULA.test(String(value || ''))) return true;
+  // Word-form exercises: "She looks so.....(impress)".
+  if (FILL_BLANK.test(sourceText) && WORD_HINT.test(sourceText) && (FILL_BLANK.test(value) || /\(\s*[a-z]+\s*\)/i.test(value)) && WORD_HINT.test(value)) return true;
+  // Vietnamese syllables are short, so compare two-syllable phrases such as
+  // "phân loại" or "câu thơ" instead of single long words.
+  const sourceBigrams = meaningfulBigrams(sourceText);
+  const valueBigrams = meaningfulBigrams(value);
+  if ([...sourceBigrams].some(bigram => valueBigrams.has(bigram))) return true;
   const source = normalizeForMatch(sourceText);
   const content = normalizeForMatch(value);
   const arithmetic = source.match(/-?\d+(?:[.,]\d+)?\s*([+\-×*÷/])\s*-?\d+(?:[.,]\d+)?\s*=/);
@@ -690,7 +721,7 @@ Chỉ trả JSON hợp lệ theo đúng schema này, không markdown: {"question
       `Ngữ cảnh: ${context.conversationContext || '(không có)'}. Câu cũ không được lặp: ${previousQuestions || '(không có)'}.`,
       repairError ? `LỖI Ở LẦN TRƯỚC: ${repairError}. Hãy tạo lại toàn bộ JSON và sửa đúng lỗi này.` : '',
     ].filter(Boolean).join('\n');
-    const chat = startChat([], 'Bạn là AI Tutor. Chỉ trả JSON hợp lệ. Bắt buộc tạo easierExample cho mỗi tutorStep; không dùng fallback. Hint chỉ là hướng dẫn, không phải câu hỏi.');
+    const chat = startChat([], 'Bạn là AI Tutor. Chỉ trả JSON hợp lệ. Bắt buộc tạo easierExample cho mỗi tutorStep; không dùng fallback. Hint chỉ là hướng dẫn, không phải câu hỏi.', undefined, JSON_RESPONSE);
     const requestPrompt = contractPrompt;
     const parts = [{ text: requestPrompt }];
     if (context.sourceImage?.url) {
@@ -737,7 +768,7 @@ const generateTutorQuestion = async (context = {}, index = 0) => {
         rejectedPrompt ? `Prompt vừa bị từ chối vì bị trùng, tuyệt đối không được dùng lại. Hãy đổi chất tham gia, số liệu hoặc đại lượng được hỏi, không được copy: ${rejectedPrompt}` : '',
         lastError ? `Lần trước output không hợp lệ vì: ${lastError}. Hãy sửa đúng lỗi đó.` : '',
       ].filter(Boolean).join('\n');
-      const chat = startChat([], 'Bạn là AI Tutor. Chỉ trả JSON hợp lệ. Bắt buộc tự tạo câu hỏi và easierExample; không dùng fallback.');
+      const chat = startChat([], 'Bạn là AI Tutor. Chỉ trả JSON hợp lệ. Bắt buộc tự tạo câu hỏi và easierExample; không dùng fallback.', undefined, JSON_RESPONSE);
       const parts = [{ text: prompt }];
       if (context.sourceImage?.url) {
         const imageResponse = await fetch(context.sourceImage.url);
@@ -803,4 +834,4 @@ const generateQuestion = async ({ subject = 'Toán', topic = 'hằng đẳng th�
   return { title: question.title, prompt: question.prompt, diagram: { type: 'none' }, options: question.options, correctId: question.correctOptionId, steps: question.tutorSteps.map(step => ({ title: step.title, content: step.explanation })), hint: 'Hãy đọc dữ kiện và thử từng bước.' };
 };
 
-module.exports = { fallbackLesson, sanitizeLesson, generateLesson, generateTutorQuestion, makeLessonId, fallbackQuestion, sanitizeQuestion, generateQuestion, makeQuestionId: makeLessonId, questionFingerprint, isDuplicateTutorQuestion };
+module.exports = { isRelatedToSource, stripDirectRequest, fallbackLesson, sanitizeLesson, generateLesson, generateTutorQuestion, makeLessonId, fallbackQuestion, sanitizeQuestion, generateQuestion, makeQuestionId: makeLessonId, questionFingerprint, isDuplicateTutorQuestion };

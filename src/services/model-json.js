@@ -68,6 +68,39 @@ const escapeLatexBackslashes = (json) => {
   return result;
 };
 
+// Common model slips that make JSON.parse fail with "Expected double-quoted
+// property name": trailing commas, // or /* */ comments and unquoted or
+// single-quoted keys. Strings are copied verbatim so their content is safe.
+const repairJsonSyntax = (json) => {
+  let result = '';
+  let inString = false;
+  for (let index = 0; index < json.length; index += 1) {
+    const char = json[index];
+    if (inString) {
+      result += char;
+      if (char === '\\') { result += json[index + 1] || ''; index += 1; } else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') { inString = true; result += char; continue; }
+    if (char === '/' && json[index + 1] === '/') { while (index < json.length && json[index] !== '\n') index += 1; continue; }
+    if (char === '/' && json[index + 1] === '*') { const end = json.indexOf('*/', index + 2); index = end < 0 ? json.length : end + 1; continue; }
+    if (char === ',') {
+      const rest = json.slice(index + 1).match(/^\s*(?:\/\/[^\n]*\s*)*([}\]])/);
+      if (rest) continue;
+    }
+    if (char === "'" ) {
+      const end = json.indexOf("'", index + 1);
+      if (end > index && /^\s*:/.test(json.slice(end + 1))) { result += `"${json.slice(index + 1, end).replace(/"/g, '\\"')}"`; index = end; continue; }
+    }
+    if (/[A-Za-z_$]/.test(char) && /[{,]\s*$/.test(result)) {
+      const key = json.slice(index).match(/^([A-Za-z_$][\w$]*)\s*:/);
+      if (key) { result += `"${key[1]}"`; index += key[1].length - 1; continue; }
+    }
+    result += char;
+  }
+  return result;
+};
+
 const parseModelJson = (text, invalidMessage = 'Model returned invalid JSON') => {
   const value = String(text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   const objectAt = value.indexOf('{');
@@ -78,7 +111,16 @@ const parseModelJson = (text, invalidMessage = 'Model returned invalid JSON') =>
   const first = value.indexOf(open);
   const last = value.lastIndexOf(close);
   if (first < 0 || last < first) throw new Error(invalidMessage);
-  return JSON.parse(escapeLatexBackslashes(value.slice(first, last + 1)));
+  const json = escapeLatexBackslashes(value.slice(first, last + 1));
+  try {
+    return JSON.parse(json);
+  } catch (error) {
+    try {
+      return JSON.parse(repairJsonSyntax(json));
+    } catch {
+      throw error;
+    }
+  }
 };
 
-module.exports = { escapeLatexBackslashes, formulaRule, normalizeFormulaText, parseModelJson };
+module.exports = { repairJsonSyntax, escapeLatexBackslashes, formulaRule, normalizeFormulaText, parseModelJson };
